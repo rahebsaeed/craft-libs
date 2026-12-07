@@ -252,7 +252,10 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor, options: WriteOptions)
             &mut overrides,
             "customXml/item1.xml",
             bibliography_xml(doc),
-            "application/vnd.openxmlformats-officedocument.customXml+xml",
+            // The package default for `.xml` parts (and what Word writes): the previous
+            // guessed `…customXml+xml` type is unregistered and made validate report
+            // CT-MISMATCH on every built-in-citation document.
+            "application/xml",
             item_rels,
         );
         push_part(

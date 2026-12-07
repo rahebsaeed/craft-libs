@@ -1,5 +1,5 @@
 use super::parts::push_part;
-use super::{CT_WML, Document, PartRels, W, Writer, math, rt, story, xml};
+use super::{CT_WML, Document, PartRels, W, Writer, bibliography, math, rt, story, xml};
 
 /// The file id of the first footnote or endnote: after the separators (-1, 0) and the
 /// continuation notice (1), when the document has one.
@@ -120,6 +120,15 @@ pub(super) fn settings_xml(doc: &Document, footnotes: bool, endnotes: bool, temp
     write_compatibility_settings(&mut w, doc);
     if let Some(m) = &s.math {
         math::math_pr(&mut w, m);
+    }
+    // Attach the bibliography schema declared by `customXml/itemProps1.xml`. Same condition
+    // as the customXml push in parts.rs. CT_Settings order (ECMA-376; OpenXML SDK `Settings`):
+    // Compatibility → DocumentVariables → Rsids → MathProperties → UICompatibleWith97To2003 →
+    // AttachedSchema → ThemeFontLanguages → … → DecimalSymbol → ListSeparator — so this goes
+    // after compat/mathPr and must stay before themeFontLang/decimalSymbol/listSeparator if
+    // the writer ever emits those.
+    if !doc.sources.is_empty() {
+        w.empty("w:attachedSchema", &[("w:val", bibliography::BIBLIOGRAPHY_SCHEMA)]);
     }
     w.close("w:settings");
     w.into_bytes()

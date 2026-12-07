@@ -41,10 +41,14 @@ const OWNED: &[&str] = &[
     "w:footnotePr",
     "w:endnotePr",
     "m:mathPr",
+    // The bibliography schema the model attaches when the document has sources; an original
+    // (Word's own, possibly for other schemas) wins, and one the original lacks is inserted
+    // at its CT_Settings position below.
+    "w:attachedSchema",
 ];
 
 /// Owned children whose original, when there is one, is kept as is.
-const KEEP_ORIGINAL: &[&str] = &["m:mathPr", "w:displayBackgroundShape"];
+const KEEP_ORIGINAL: &[&str] = &["m:mathPr", "w:displayBackgroundShape", "w:attachedSchema"];
 
 /// CT_Settings' sequence (ECMA-376 §17.15.1.78), for placing inserted children.
 const ORDER: &[&str] = &[
