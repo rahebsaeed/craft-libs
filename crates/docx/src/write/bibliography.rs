@@ -201,6 +201,10 @@ pub(super) fn bibliography_xml(doc: &Document) -> Vec<u8> {
     w.into_bytes()
 }
 
+/// The bibliography custom-XML schema: declared by `ds:schemaRef` in the itemProps part and
+/// attached in `settings.xml` as `w:attachedSchema`, so the two can never drift apart.
+pub(super) const BIBLIOGRAPHY_SCHEMA: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+
 pub(super) fn bibliography_props_xml() -> Vec<u8> {
     let mut w = W::new();
     w.open(
@@ -208,7 +212,7 @@ pub(super) fn bibliography_props_xml() -> Vec<u8> {
         &[("xmlns:ds", "http://schemas.openxmlformats.org/officeDocument/2006/customXml"), ("ds:itemID", "{3315B9A8-2323-4554-B8B2-1234567890AB}")],
     );
     w.open("ds:schemaRefs", &[]);
-    w.empty("ds:schemaRef", &[("ds:uri", "http://schemas.openxmlformats.org/officeDocument/2006/bibliography")]);
+    w.empty("ds:schemaRef", &[("ds:uri", BIBLIOGRAPHY_SCHEMA)]);
     w.close("ds:schemaRefs");
     w.close("ds:datastoreItem");
     w.into_bytes()
