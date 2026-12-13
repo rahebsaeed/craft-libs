@@ -11,6 +11,7 @@ use craft_ui::popover::Popover;
 use craft_ui::runtime::commands::{self, CommandRef, CommandState, EditCommands, FireSource};
 use craft_ui::runtime::env::{Label, WordTemplate};
 use craft_ui::runtime::frame::take_output;
+use craft_ui::testing::focus::AccessActionKind;
 use craft_ui::testing::{Fixture, Registry, trial};
 use egui::{Key, Modifiers, Pos2, Ui, Vec2};
 use std::cell::{Cell, RefCell};
@@ -470,6 +471,27 @@ fn keys_of_the_opening_pass_go_into_the_field_and_enter_is_used_up() {
     let fired = take_output(fixture.ctx()).fired;
     assert_eq!(fired.len(), 1, "Enter was used up by the list and ran nothing else: {fired:?}");
     assert_eq!(fired[0].command, CommandRef::from(TrialCommand::Flip));
+}
+
+#[trial]
+fn a_press_on_the_closed_face_opens_it_and_the_open_field_takes_the_keys() {
+    let (mut fixture, open, _, _) = faced(PaletteFace::InPlace, trial_entries(), None, None, false);
+    fixture.settle();
+    assert!(!open.get(), "the face starts closed");
+    assert!(rows(&fixture).is_empty(), "the closed face lists nothing");
+    let field = fixture.by_role(Role::TEXT_INPUT).into_iter().next().expect("the closed face shows the field");
+
+    // The press's pass shows the closed face and the pass after it the field the press opened: the two share the
+    // field's id, so one pass must never show both, and the field must still take the keys.
+    fixture.access(AccessActionKind::Click, &field).settle();
+    assert!(open.get(), "the press opened the face: rows={:?} focus={:?}", names(&fixture), fixture.focused_stop());
+    let all = names(&fixture);
+    assert!(!all.is_empty(), "the open face lists the commands: {all:?}");
+    assert!(fixture.focused_stop().is_some(), "the field the press opened holds the key focus");
+
+    fixture.type_text("Crop").settle();
+    let listed = names(&fixture);
+    assert!(listed.len() < all.len(), "the keys went into the field and filtered the list: {listed:?}");
 }
 
 #[trial]
