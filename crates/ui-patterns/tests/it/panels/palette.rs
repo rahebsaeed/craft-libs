@@ -494,6 +494,56 @@ fn a_press_on_the_closed_face_opens_it_and_the_open_field_takes_the_keys() {
     assert!(listed.len() < all.len(), "the keys went into the field and filtered the list: {listed:?}");
 }
 
+/// A pointer press on the closed face is how a reader opens the Search box: it must open it, not
+/// merely take the field's focus, or the box shows no suggestions until a command opens it.
+#[trial]
+fn a_pointer_press_on_the_closed_face_opens_it() {
+    let (mut fixture, open, _, _) = faced(PaletteFace::InPlace, trial_entries(), None, None, false);
+    fixture.settle();
+    assert!(!open.get(), "the face starts closed");
+    let field = fixture.by_role(Role::TEXT_INPUT).into_iter().next().expect("the closed face shows the field");
+
+    fixture.click(&field).settle();
+    assert!(open.get(), "the press opened the face: focus={:?}", fixture.focused_stop());
+    assert!(!names(&fixture).is_empty(), "the open face lists the suggestions");
+}
+
+/// The app reopens the in-place face by setting `open` itself (the title bar's Search, `tools.search`), not by a
+/// press on the face. Every one of those openings must hand the key focus to the field: an opening that leaves it
+/// where it was takes the agent's typed query into nothing, with no row ever listed.
+#[trial]
+fn reopening_the_in_place_face_from_the_app_takes_the_field_focus_every_time() {
+    let (mut fixture, open, _, _) = faced(PaletteFace::InPlace, trial_entries(), None, None, false);
+    fixture.settle();
+    assert!(!open.get(), "the face starts closed");
+
+    for round in 0..3 {
+        open.set(true);
+        fixture.settle();
+        assert!(open.get(), "round {round}: the app's open shows the face");
+        assert!(
+            fixture.focused_stop().is_some(),
+            "round {round}: the reopened field takes the key focus: rows={:?} focus={:?}",
+            names(&fixture),
+            fixture.focused_stop()
+        );
+
+        // The keys typed straight after the opening must land in the field and filter the list.
+        fixture.type_text("Cr").settle();
+        let listed = names(&fixture);
+        assert_eq!(listed.len(), 1, "round {round}: the query reached the field and filtered the list: {listed:?}");
+        assert!(listed[0].starts_with("Crop"), "round {round}: {listed:?}");
+
+        // Escape clears the typed query first, and closes only on an empty field.
+        fixture.key(Key::Escape, Modifiers::NONE).settle();
+        assert!(open.get(), "round {round}: Escape on a typed query only clears it");
+        assert_eq!(rows(&fixture).len(), 3, "round {round}: the cleared field lists every entry again");
+        fixture.key(Key::Escape, Modifiers::NONE).settle();
+        assert!(!open.get(), "round {round}: Escape on an empty field closes the face");
+        assert!(rows(&fixture).is_empty(), "round {round}: the closed face lists nothing");
+    }
+}
+
 #[trial]
 fn escape_and_a_press_outside_close_the_in_place_face_and_the_fallback_row_carries_the_query() {
     let (mut fixture, open, picked, handed) = faced(PaletteFace::InPlace, trial_entries(), None, Some(find_template()), false);
