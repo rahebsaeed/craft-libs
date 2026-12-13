@@ -380,10 +380,10 @@ impl<'a> CommandPalette<'a> {
         let mut chosen = Chosen::default();
         let mut closed = None;
         let shown = Row::new().show(ui, |ui, cx| {
-            let mut is_open = open.reborrow().read(cx).and_then(|held| held.same().cloned()).unwrap_or(false);
-            // A click on the face and an app that sets `open` take the same path: the open branch below runs in this
-            // pass, and the field takes the key focus in it.
-            // The closed face is the search field's own look at its own size, so what sits beside it does not shift on open.
+            let is_open = open.reborrow().read(cx).and_then(|held| held.same().cloned()).unwrap_or(false);
+            // The closed face is the search field's own look at its own size, so what sits beside it does not shift on
+            // open. It keeps the field's id: while the palette is closed the face *is* the field, so the pass that opens
+            // the field finds the stop the face registered and takes the focus at once.
             let closed_face = !is_open
                 && clicked(
                     &TextField::search(label.clone(), Bind::given(String::new()))
@@ -396,7 +396,10 @@ impl<'a> CommandPalette<'a> {
             if closed_face {
                 let name: Arc<str> = Arc::from(label.as_str());
                 let _ = open.reborrow().write(cx, &EditEvent::set(Mixed::Same(false), true, name, None));
-                is_open = true;
+                // The face and the open field share the field's id, and one pass claims an id once: the click pass ends
+                // on the face, and the pass that follows runs the open branch below, where the field takes the key
+                // focus. An app that sets `open` itself reaches that branch in the pass that reads it, face or no face.
+                return;
             }
             // The closed-to-open transition, whichever route made it: the field takes the key focus in this pass.
             let was_open = std::mem::replace(&mut cx.memory::<WasOpen>().0, is_open);
