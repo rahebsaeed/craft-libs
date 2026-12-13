@@ -24,8 +24,8 @@ use crate::style::{FieldLook, TypeRole};
 use crate::text::TextField;
 use callout::Pointed;
 use craft_behavior::overlay::MinWidth;
-use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Mixed, Selection};
-use egui::{Id, Rect, Response, Ui};
+use craft_behavior::{Buttons, DisplayOrder, EditEvent, IconId, ItemSource, Mixed, PointerButton, Selection};
+use egui::{Id, Pos2, Rect, Response, Ui};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
@@ -384,15 +384,37 @@ impl<'a> CommandPalette<'a> {
             // The closed face is the search field's own look at its own size, so what sits beside it does not shift on
             // open. It keeps the field's id: while the palette is closed the face *is* the field, so the pass that opens
             // the field finds the stop the face registered and takes the focus at once.
-            let closed_face = !is_open
-                && clicked(
-                    &TextField::search(label.clone(), Bind::given(String::new()))
-                        .look(look)
-                        .placeholder(face_hint.clone())
-                        .id(field_id)
-                        .show(ui)
-                        .response,
-                );
+            // The face must not render at all while open: it and the open field share the field's id.
+            let closed_face = if is_open {
+                false
+            } else {
+                let face_response = TextField::search(label.clone(), Bind::given(String::new()))
+                    .look(look)
+                    .placeholder(face_hint.clone())
+                    .id(field_id)
+                    .show(ui)
+                    .response;
+                // A press egui gives a field's own text is the text widget's and reaches no root
+                // (`pointer::record_text_widget`), so `clicked` never reports it. The face takes that
+                // press itself, the way a container takes its own surface: down inside its rect, up
+                // inside it, within the slop.
+                let frame = crate::runtime::pointer::frame(&ctx);
+                let face = cx.memory::<FacePress>();
+                if let Some(press) = frame.press.filter(|press| press.button == PointerButton::Primary)
+                    && face_response.rect.contains(press.origin)
+                {
+                    face.0 = Some(press.origin);
+                }
+                let pressed = if frame.release == Some(PointerButton::Primary) {
+                    face.0.take().is_some_and(|from| frame.pos.is_some_and(|at| face_response.rect.contains(at) && (at - from).length() < frame.slop))
+                } else {
+                    if !frame.buttons.contains(Buttons::PRIMARY) {
+                        face.0 = None;
+                    }
+                    false
+                };
+                clicked(&face_response) || pressed
+            };
             if closed_face {
                 let name: Arc<str> = Arc::from(label.as_str());
                 let _ = open.reborrow().write(cx, &EditEvent::set(Mixed::Same(false), true, name, None));
@@ -471,6 +493,11 @@ impl<'a> CommandPalette<'a> {
 /// Whether the in-place face was open in the pass before, so the pass that opens it is known.
 #[derive(Clone, Default)]
 struct WasOpen(bool);
+
+/// Where the pointer went down on the closed face, kept until the release that ends it: a press on the
+/// face's own text reaches no root, so the face holds the press itself until it can read its release.
+#[derive(Clone, Default)]
+struct FacePress(Option<Pos2>);
 
 /// What a pass of the list chose.
 #[derive(Default)]
