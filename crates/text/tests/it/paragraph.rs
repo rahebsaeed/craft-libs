@@ -208,3 +208,17 @@ fn changing_the_edit_target_drops_an_unfinished_value_in_every_paragraph_number_
         assert_eq!(edits.borrow().iter().map(|(at, _)| *at).collect::<Vec<_>>(), [1], "{label}: a value typed for the new target commits to it");
     }
 }
+
+/// Word's Paragraph dialog opens with no field focused: no caret sits in a box until the user clicks
+/// one. The dialog's default stop (a footer button) takes the keyboard, not the first number field.
+#[trial]
+fn the_dialog_opens_with_no_field_holding_the_caret() {
+    let dialog = Rc::new(RefCell::new(ParagraphDialog::new(ParagraphFormat::default()).word(true).held_ok()));
+    let shown = dialog.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let _ = shown.borrow_mut().show(ui, &DialogStack::default());
+    });
+    fixture.idle(30);
+    let role = fixture.focused_role().expect("the dialog takes the keyboard");
+    assert!(!role.text && !role.value, "no field holds the caret until the user clicks one");
+}

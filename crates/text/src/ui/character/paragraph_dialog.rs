@@ -32,6 +32,7 @@ use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::TextRun;
 use craft_ui::runtime::env::{Env, Label, UnitKind, Units};
+use craft_ui::runtime::focus::Initial;
 use craft_ui::runtime::words::CommonWords;
 use craft_ui::sections::{DialogRole, FooterButton, GroupBox};
 use craft_ui::style::{ComponentStyle, Corners, StyleColor, StyleCx, SurfaceKind, TypeRole};
@@ -941,6 +942,10 @@ impl StackDialog for ParagraphDialog {
         let shown = Dialog::new(words.title.clone())
             .button_place(ButtonPlace::Side)
             .buttons(buttons)
+            // Word's Paragraph dialog opens with no field focused: no caret sits in a box until the
+            // user clicks one, and a focused number field takes the wheel wherever the pointer is,
+            // so an auto-focused box would have its value stepped by any scroll of the dialog.
+            .initial_focus(Initial::Default)
             .settle_buttons(|_, buttons| {
                 for (at, button) in buttons.iter_mut().enumerate() {
                     if at != CANCEL {
