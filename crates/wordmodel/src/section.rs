@@ -152,7 +152,9 @@ impl ChapterSep {
 
 impl NumFormat {
     /// Every format, in the order ST_NumberFormat lists them (which is also the order of the
-    /// binary .doc number format codes up to 0x27).
+    /// binary .doc number format codes up to 0x27). `ArabicIndic` sits at the end: documents in
+    /// the wild carry `w:numFmt` `arabicIndic`, but the schema's ST_NumberFormat doesn't list it,
+    /// so it has no schema position to take.
     pub const ALL: [NumFormat; 63] = [
         NumFormat::Decimal,
         NumFormat::UpperRoman,
