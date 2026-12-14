@@ -113,6 +113,7 @@ pub enum NumFormat {
     ThaiCounting,
     BahtText,
     DollarText,
+    ArabicIndic,
 }
 
 /// Chapter separator for page numbers (`w:chapSep`, ECMA-376 §17.18.12).
@@ -152,7 +153,7 @@ impl ChapterSep {
 impl NumFormat {
     /// Every format, in the order ST_NumberFormat lists them (which is also the order of the
     /// binary .doc number format codes up to 0x27).
-    pub const ALL: [NumFormat; 62] = [
+    pub const ALL: [NumFormat; 63] = [
         NumFormat::Decimal,
         NumFormat::UpperRoman,
         NumFormat::LowerRoman,
@@ -215,6 +216,7 @@ impl NumFormat {
         NumFormat::ThaiCounting,
         NumFormat::BahtText,
         NumFormat::DollarText,
+        NumFormat::ArabicIndic,
     ];
 
     pub fn ooxml(self) -> &'static str {
@@ -281,6 +283,7 @@ impl NumFormat {
             NumFormat::ThaiCounting => "thaiCounting",
             NumFormat::BahtText => "bahtText",
             NumFormat::DollarText => "dollarText",
+            NumFormat::ArabicIndic => "arabicIndic",
         }
     }
     /// The format an ST_NumberFormat value names; a value the format doesn't define is decimal
@@ -297,6 +300,7 @@ impl NumFormat {
         match self {
             NumFormat::DecimalZero => format!("{n:02}"),
             NumFormat::ThaiNumbers => thai_digits(n),
+            NumFormat::ArabicIndic => arabic_indic_digits(n),
             NumFormat::UpperRoman => roman(n).to_uppercase(),
             NumFormat::LowerRoman => roman(n),
             NumFormat::UpperLetter => letters(n).to_uppercase(),
@@ -360,6 +364,11 @@ impl NumFormat {
 /// `n` in Thai digits, ๐ (U+0E50) to ๙ (#5757).
 fn thai_digits(n: u32) -> String {
     n.to_string().chars().filter_map(|c| c.to_digit(10).and_then(|d| char::from_u32(0x0E50 + d))).collect()
+}
+
+/// `n` in Arabic-Indic digits, ٠ (U+0660) to ٩ (U+0669), as an `arabicIndic` list numbers.
+fn arabic_indic_digits(n: u32) -> String {
+    n.to_string().chars().filter_map(|c| c.to_digit(10).and_then(|d| char::from_u32(0x0660 + d))).collect()
 }
 
 /// Chicago Manual of Style note marks: *, †, ‡, §, then doubled (**, ††, …) and so on.
@@ -1014,6 +1023,17 @@ mod tests {
         assert_eq!(NumFormat::from_ooxml("thaiNumbers"), NumFormat::ThaiNumbers);
         // Formats not drawn yet still show decimal.
         assert_eq!(NumFormat::ThaiLetters.format(3), "3");
+    }
+
+    /// An `arabicIndic` list numbers in the Eastern digits Arabic typesetting uses (١, ٢, ٣).
+    #[test]
+    fn arabic_indic_numbers_use_arabic_digits() {
+        let labels: Vec<String> = [1, 2, 3, 9, 10, 11, 20, 105, 2569].iter().map(|n| NumFormat::ArabicIndic.format(*n)).collect();
+        assert_eq!(labels.join(" "), "١ ٢ ٣ ٩ ١٠ ١١ ٢٠ ١٠٥ ٢٥٦٩");
+        assert_eq!(NumFormat::ArabicIndic.format(0), "٠");
+        assert_eq!(NumFormat::ArabicIndic.format(u32::MAX), "٤٢٩٤٩٦٧٢٩٥");
+        assert_eq!(NumFormat::from_ooxml("arabicIndic"), NumFormat::ArabicIndic);
+        assert_eq!(NumFormat::ArabicIndic.ooxml(), "arabicIndic");
     }
 
     #[test]
