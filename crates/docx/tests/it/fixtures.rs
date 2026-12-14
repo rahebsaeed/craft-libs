@@ -2914,6 +2914,26 @@ fn east_asian_number_formats_read_label_and_round_trip() {
     assert_eq!(formats(&back), want);
 }
 
+/// An `arabicIndic` level reads as its format, labels in Arabic-Indic digits (١., ٢.), and is
+/// written back as `arabicIndic` through a save.
+#[test]
+fn arabic_indic_number_format_reads_labels_and_round_trips() {
+    use craft_wordmodel::numbering::Counters;
+    use craft_wordmodel::section::NumFormat;
+    let numbering = format!(
+        r#"<w:numbering {W_NS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="arabicIndic"/><w:suff w:val="nothing"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+    let bytes = docx(body, &[("rId1", "numbering", "numbering.xml")], &[("word/numbering.xml", &numbering)]);
+    let d = craft_docx::read(&bytes).unwrap();
+    assert_eq!(d.numbering.level(1, 0).map(|l| l.format), Some(NumFormat::ArabicIndic));
+    let n = paras(&d)[0].props.numbering.unwrap();
+    let mut c = Counters::default();
+    assert_eq!(c.next_label(&d.numbering, n.num, n.level).map(|l| l.0), Some("١.".to_owned()));
+    let back = craft_docx::read(&craft_docx::write(&d).unwrap()).unwrap();
+    assert_eq!(back.numbering.level(1, 0).map(|l| l.format), Some(NumFormat::ArabicIndic));
+}
+
 /// #4985: a level with numFmt none and literal text (`RESPONSE:`) labels its paragraph with that
 /// text, as in Word, and keeps both through a save.
 #[test]
