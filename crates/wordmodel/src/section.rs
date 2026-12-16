@@ -294,9 +294,12 @@ impl NumFormat {
     pub fn from_ooxml(s: &str) -> NumFormat {
         NumFormat::ALL.into_iter().find(|f| f.ooxml() == s).unwrap_or(NumFormat::Decimal)
     }
-    /// Format `n` (1-based). Formats the app doesn't draw yet (Hebrew, Hindi, Thai letters
-    /// and counting, Vietnamese, text amounts) show decimal, as do values past a sequence's end
-    /// (the 21st item of ①…⑳). Thai numbers are the decimal number in Thai digits (๑, ๒ … ๑๐).
+    /// Format `n` (1-based). Every format writes its own sequence: the scripts' letters (Hebrew,
+    /// Devanagari, Thai), their counting words, Thai baht text (`หนึ่งบาทถ้วน`) and English money
+    /// text as the fields show it (`one and 00/100`). A value past a finite sequence's end (the
+    /// 21st item of ①…⑳) shows decimal, as do decimal half-width, Hindi counting past ten and
+    /// Vietnamese counting past ninety-nine. Thai numbers are the decimal number in Thai digits
+    /// (๑, ๒ … ๑๐).
     pub fn format(self, n: u32) -> String {
         use crate::cjk_numbers as cjk;
         match self {
@@ -345,20 +348,19 @@ impl NumFormat {
             NumFormat::KoreanLegal => cjk::korean_legal(n),
             NumFormat::Ganada => cjk::ganada(n),
             NumFormat::Chosung => cjk::chosung(n),
-            NumFormat::Decimal
-            | NumFormat::DecimalHalfWidth
-            | NumFormat::Hex
-            | NumFormat::VietnameseCounting
-            | NumFormat::Hebrew1
-            | NumFormat::Hebrew2
-            | NumFormat::HindiVowels
-            | NumFormat::HindiConsonants
-            | NumFormat::HindiNumbers
-            | NumFormat::HindiCounting
-            | NumFormat::ThaiLetters
-            | NumFormat::ThaiCounting
-            | NumFormat::BahtText
-            | NumFormat::DollarText => n.to_string(),
+            NumFormat::Hebrew1 | NumFormat::Hebrew2 => repeated_letter(&HEBREW, n),
+            NumFormat::HindiVowels => repeated_letter(&HINDI_VOWELS, n),
+            NumFormat::HindiConsonants => repeated_letter(&HINDI_CONSONANTS, n),
+            NumFormat::HindiNumbers => devanagari_digits(n),
+            NumFormat::HindiCounting => hindi_counting(n),
+            NumFormat::ThaiLetters => repeated_letter(&THAI_LETTERS, n),
+            NumFormat::ThaiCounting => thai_number_words(n),
+            NumFormat::BahtText => format!("{}บาทถ้วน", thai_number_words(n)),
+            NumFormat::DollarText => format!("{} and 00/100", cardinal_text(n).to_lowercase()),
+            NumFormat::VietnameseCounting => vietnamese_counting(n),
+            NumFormat::Hex => format!("{n:X}"),
+            // Half-width decimal digits are the decimal digits.
+            NumFormat::Decimal | NumFormat::DecimalHalfWidth => n.to_string(),
         }
     }
 }
@@ -468,6 +470,137 @@ fn repeated_letter(alphabet: &[char], n: u32) -> String {
     let k = (n - 1) / len + 1;
     let c = alphabet.get(((n - 1) % len) as usize).copied().unwrap_or(first);
     std::iter::repeat_n(c, k as usize).collect()
+}
+
+/// `hebrew1` and `hebrew2`: the 22 Hebrew letters in alphabet order (א ב ג ד ה ו ז ח ט י כ ל מ נ ס ע פ צ ק ר ש ת).
+const HEBREW: [char; 22] = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת'];
+
+/// `hindiVowels`: the eleven vowels of the Hindi Devanagari alphabet (अ आ इ ई उ ऊ ऋ ए ऐ ओ औ).
+const HINDI_VOWELS: [char; 11] = ['अ', 'आ', 'इ', 'ई', 'उ', 'ऊ', 'ऋ', 'ए', 'ऐ', 'ओ', 'औ'];
+
+/// `hindiConsonants`: the 33 consonants of the Hindi Devanagari alphabet (क … ह).
+const HINDI_CONSONANTS: [char; 33] = [
+    'क', 'ख', 'ग', 'घ', 'ङ', 'च', 'छ', 'ज', 'झ', 'ञ', 'ट', 'ठ', 'ड', 'ढ', 'ण', 'त', 'थ', 'द', 'ध', 'न', 'प', 'फ', 'ब', 'भ', 'म', 'य', 'र', 'ल', 'व',
+    'श', 'ष', 'स', 'ह',
+];
+
+/// `thaiLetters`: the 44 Thai consonants in alphabet order (ก … ฮ); the two no longer used in
+/// writing, ฃ and ฅ, keep their traditional places after ข and ค.
+const THAI_LETTERS: [char; 44] = [
+    'ก', 'ข', 'ฃ', 'ค', 'ฅ', 'ฆ', 'ง', 'จ', 'ฉ', 'ช', 'ซ', 'ฌ', 'ญ', 'ฎ', 'ฏ', 'ฐ', 'ฑ', 'ฒ', 'ณ', 'ด', 'ต', 'ถ', 'ท', 'ธ', 'น', 'บ', 'ป', 'ผ', 'ฝ',
+    'พ', 'ฟ', 'ภ', 'ม', 'ย', 'ร', 'ล', 'ว', 'ศ', 'ษ', 'ส', 'ห', 'ฬ', 'อ', 'ฮ',
+];
+
+/// The Thai words for zero to nine.
+const THAI_WORD_ONES: [&str; 10] = ["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
+
+/// The Hindi counting words for one to ten.
+const HINDI_WORD_ONES: [&str; 10] = ["एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ", "दस"];
+
+/// The Vietnamese words for zero to nine.
+const VIET_WORD_ONES: [&str; 10] = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
+
+/// `hindiNumbers`: the decimal number in Devanagari digits, ० (U+0966) to ९ (U+096F).
+fn devanagari_digits(n: u32) -> String {
+    n.to_string().chars().filter_map(|c| c.to_digit(10).and_then(|d| char::from_u32(0x0966 + d))).collect()
+}
+
+/// `hindiCounting`: the counting words up to ten (एक … दस); a larger number shows decimal.
+fn hindi_counting(n: u32) -> String {
+    if (1..=10).contains(&n) { HINDI_WORD_ONES[(n - 1) as usize].to_string() } else { n.to_string() }
+}
+
+/// `vietnameseCounting`: the counting words up to ninety-nine (một … chín mươi chín), the units
+/// after a ten spelled mốt, tư and lăm; a larger number shows decimal, as the native Korean
+/// words of `koreanLegal` do past ninety-nine.
+fn vietnamese_counting(n: u32) -> String {
+    /// The units word after a ten: mốt, tư and lăm for one, four and five.
+    fn unit(d: usize) -> &'static str {
+        match d {
+            1 => "mốt",
+            4 => "tư",
+            5 => "lăm",
+            _ => VIET_WORD_ONES[d],
+        }
+    }
+    if n == 0 || n > 99 {
+        return n.to_string();
+    }
+    if n < 10 {
+        return VIET_WORD_ONES[n as usize].to_string();
+    }
+    let (t, o) = ((n / 10) as usize, (n % 10) as usize);
+    if t == 1 {
+        // After mười the units keep bốn (mười bốn); only one and five change (mười mốt, mười lăm).
+        return match o {
+            0 => "mười".to_string(),
+            1 | 5 => format!("mười {}", unit(o)),
+            _ => format!("mười {}", VIET_WORD_ONES[o]),
+        };
+    }
+    let tens = format!("{} mươi", VIET_WORD_ONES[t]);
+    if o == 0 { tens } else { format!("{tens} {}", unit(o)) }
+}
+
+/// `thaiCounting` and `bahtText`: `n` in Thai counting words (หนึ่ง … สิบเอ็ด … หนึ่งร้อยเอ็ด,
+/// groups of six digits marked ล้าน). A trailing one is เอ็ด wherever a higher place is written
+/// (สิบเอ็ด, หนึ่งร้อยเอ็ด, หนึ่งล้านเอ็ด), and หนึ่ง alone.
+fn thai_number_words(n: u32) -> String {
+    /// One group of up to six digits; `leading` is the first group written, where a lone one
+    /// stays หนึ่ง instead of เอ็ด.
+    fn group(v: u32, leading: bool, out: &mut String) {
+        const PLACES: [(u32, &str); 3] = [(100_000, "แสน"), (10_000, "หมื่น"), (1_000, "พัน")];
+        let mut rest = v;
+        for (place, word) in PLACES {
+            let d = rest / place;
+            rest %= place;
+            if d > 0 {
+                if d == 1 {
+                    out.push_str("หนึ่ง")
+                } else {
+                    out.push_str(THAI_WORD_ONES[d as usize])
+                }
+                out.push_str(word);
+            }
+        }
+        if rest >= 100 {
+            let d = rest / 100;
+            rest %= 100;
+            out.push_str(if d == 1 { "หนึ่ง" } else { THAI_WORD_ONES[d as usize] });
+            out.push_str("ร้อย");
+        }
+        let (tens, ones) = (rest / 10, rest % 10);
+        if tens > 0 {
+            if tens == 1 {
+                out.push_str("สิบ");
+            } else if tens == 2 {
+                out.push_str("ยี่สิบ");
+            } else {
+                out.push_str(THAI_WORD_ONES[tens as usize]);
+                out.push_str("สิบ");
+            }
+        }
+        if ones > 0 {
+            if ones == 1 && (v > 1 || !leading) {
+                out.push_str("เอ็ด");
+            } else {
+                out.push_str(THAI_WORD_ONES[ones as usize]);
+            }
+        }
+    }
+    if n == 0 {
+        return THAI_WORD_ONES[0].to_string();
+    }
+    let (high, low) = (n / 1_000_000, n % 1_000_000);
+    let mut out = String::new();
+    if high > 0 {
+        group(high, true, &mut out);
+        out.push_str("ล้าน");
+    }
+    if low > 0 || high == 0 {
+        group(low, high == 0, &mut out);
+    }
+    out
 }
 
 const ONES: [&str; 20] = [
@@ -1005,7 +1138,7 @@ mod tests {
         assert_eq!(NumFormat::ChineseCounting.format(11), "十一");
         assert_eq!(NumFormat::ChineseCountingThousand.format(101), "一百零一");
         assert_eq!(NumFormat::DecimalEnclosedCircle.format(3), "③");
-        assert_eq!(NumFormat::Hebrew1.format(3), "3", "formats not drawn yet show decimal");
+        assert_eq!(NumFormat::Hebrew1.format(3), "ג", "the Hebrew alphabet");
         assert_eq!(NumFormat::RussianLower.format(0), "");
         assert_eq!(NumFormat::RussianUpper.format(u32::MAX).chars().count(), 30);
         for f in NumFormat::ALL {
@@ -1023,8 +1156,7 @@ mod tests {
         assert_eq!(NumFormat::ThaiNumbers.format(0), "๐");
         assert_eq!(NumFormat::ThaiNumbers.format(u32::MAX), "๔๒๙๔๙๖๗๒๙๕");
         assert_eq!(NumFormat::from_ooxml("thaiNumbers"), NumFormat::ThaiNumbers);
-        // Formats not drawn yet still show decimal.
-        assert_eq!(NumFormat::ThaiLetters.format(3), "3");
+        assert_eq!(NumFormat::ThaiLetters.format(3), "ฃ", "the Thai alphabet draws its letters");
     }
 
     /// An `arabicIndic` list numbers in the Eastern digits Arabic typesetting uses (١, ٢, ٣).
@@ -1036,6 +1168,40 @@ mod tests {
         assert_eq!(NumFormat::ArabicIndic.format(u32::MAX), "٤٢٩٤٩٦٧٢٩٥");
         assert_eq!(NumFormat::from_ooxml("arabicIndic"), NumFormat::ArabicIndic);
         assert_eq!(NumFormat::ArabicIndic.ooxml(), "arabicIndic");
+    }
+
+    /// Every script and language format draws its own sequence: the alphabets in order, the
+    /// counting words, Thai baht text and the English money text the fields show.
+    #[test]
+    fn script_and_language_formats_draw_their_sequences() {
+        assert_eq!(
+            [NumFormat::Hebrew1.format(1), NumFormat::Hebrew1.format(22), NumFormat::Hebrew1.format(23)],
+            ["א", "ת", "אא"],
+            "letters repeat past the alphabet"
+        );
+        assert_eq!(NumFormat::Hebrew2.format(3), "ג", "hebrew2 draws the same letters");
+        assert_eq!([NumFormat::HindiVowels.format(1), NumFormat::HindiVowels.format(11)], ["अ", "औ"]);
+        assert_eq!([NumFormat::HindiConsonants.format(1), NumFormat::HindiConsonants.format(33)], ["क", "ह"]);
+        assert_eq!([NumFormat::HindiNumbers.format(1), NumFormat::HindiNumbers.format(10)], ["१", "१०"]);
+        assert_eq!([NumFormat::HindiCounting.format(1), NumFormat::HindiCounting.format(10)], ["एक", "दस"]);
+        assert_eq!(NumFormat::HindiCounting.format(11), "11", "past the ten words it shows decimal");
+        assert_eq!([NumFormat::ThaiLetters.format(1), NumFormat::ThaiLetters.format(44)], ["ก", "ฮ"]);
+        assert_eq!(NumFormat::ThaiLetters.format(3), "ฃ", "the two letters no longer used keep their places");
+        assert_eq!(
+            [NumFormat::ThaiCounting.format(1), NumFormat::ThaiCounting.format(11), NumFormat::ThaiCounting.format(25)],
+            ["หนึ่ง", "สิบเอ็ด", "ยี่สิบห้า"]
+        );
+        assert_eq!([NumFormat::ThaiCounting.format(101), NumFormat::ThaiCounting.format(1_000_001)], ["หนึ่งร้อยเอ็ด", "หนึ่งล้านเอ็ด"]);
+        assert_eq!([NumFormat::VietnameseCounting.format(1), NumFormat::VietnameseCounting.format(11)], ["một", "mười mốt"]);
+        assert_eq!(
+            [NumFormat::VietnameseCounting.format(14), NumFormat::VietnameseCounting.format(24), NumFormat::VietnameseCounting.format(55)],
+            ["mười bốn", "hai mươi tư", "năm mươi lăm"]
+        );
+        assert_eq!(NumFormat::VietnameseCounting.format(100), "100", "past ninety-nine it shows decimal");
+        assert_eq!(NumFormat::BahtText.format(25), "ยี่สิบห้าบาทถ้วน");
+        assert_eq!(NumFormat::DollarText.format(21), "twenty-one and 00/100", "as the `DollarText` field shows it");
+        assert_eq!(NumFormat::DecimalHalfWidth.format(7), "7", "half-width digits are the decimal digits");
+        assert_eq!(NumFormat::Hex.format(255), "FF", "hex digits, as the fields show them");
     }
 
     #[test]
