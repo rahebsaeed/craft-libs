@@ -1,4 +1,4 @@
-use super::{Level, LevelSuffix, ParaProps, Style, StyleKind, TablePart, VAlign, W, Writer, props, xml};
+use super::{Level, LevelSuffix, ParaProps, PartRels, Style, StyleKind, TablePart, VAlign, W, Writer, props, rt, xml};
 use crate::write::props::open_change;
 use craft_wordmodel::Document;
 use craft_wordmodel::styles::TableStyleParts;
@@ -228,11 +228,61 @@ fn style_property_xml(wr: &mut Writer<'_>, w: &mut W, st: &Style) {
     }
 }
 
-pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
+/// The `word/numbering.xml` part: picture bullets first (CT_Numbering position 0), then the
+/// abstract lists and their instances. `rels` collects the picture bullets' image relationships
+/// (the numbering part's own `_rels`), and `wr` marks their media as used so the package
+/// writes the bytes.
+pub(super) fn numbering_xml(doc: &Document, wr: &mut Writer<'_>, rels: &mut PartRels) -> Vec<u8> {
     let mut w = W::new();
     let ns = xml::body_ns();
     let ns_refs: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     w.open("w:numbering", &ns_refs);
+    for pb in &doc.numbering.pic_bullets {
+        let Some(file) = wr.media_files.get(&pb.media).cloned() else { continue };
+        let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
+        wr.used_media.insert(pb.media.clone());
+        let (cx, cy) = (crate::units::emu(pb.w.max(0.0)), crate::units::emu(pb.h.max(0.0)));
+        // `wp:docPr` ids are unique across the document: the body's counters stay far below
+        // this offset, so a picture bullet never collides with an inline picture's id.
+        let docpr = (pb.id + 1_000_000).to_string();
+        w.open("w:numPicBullet", &[("w:numPicBulletId", &pb.id.to_string())]);
+        w.open("w:drawing", &[]);
+        w.open("wp:inline", &[("distT", "0"), ("distB", "0"), ("distL", "0"), ("distR", "0")]);
+        w.empty("wp:extent", &[("cx", &cx), ("cy", &cy)]);
+        w.empty("wp:effectExtent", &[("l", "0"), ("t", "0"), ("r", "0"), ("b", "0")]);
+        w.empty("wp:docPr", &[("id", &docpr), ("name", &format!("Picture Bullet {}", pb.id))]);
+        w.empty("wp:cNvGraphicFramePr", &[]);
+        w.open("a:graphic", &[]);
+        w.open("a:graphicData", &[("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture")]);
+        w.open("pic:pic", &[]);
+        w.open("pic:nvPicPr", &[]);
+        w.empty("pic:cNvPr", &[("id", "0"), ("name", &file)]);
+        w.open("pic:cNvPicPr", &[]);
+        w.empty("a:picLocks", &[("noChangeAspect", "1"), ("noChangeArrowheads", "1")]);
+        w.close("pic:cNvPicPr");
+        w.close("pic:nvPicPr");
+        w.open("pic:blipFill", &[]);
+        w.empty("a:blip", &[("r:embed", &rid)]);
+        w.open("a:stretch", &[]);
+        w.empty("a:fillRect", &[]);
+        w.close("a:stretch");
+        w.close("pic:blipFill");
+        w.open("pic:spPr", &[]);
+        w.open("a:xfrm", &[]);
+        w.empty("a:off", &[("x", "0"), ("y", "0")]);
+        w.empty("a:ext", &[("cx", &cx), ("cy", &cy)]);
+        w.close("a:xfrm");
+        w.open("a:prstGeom", &[("prst", "rect")]);
+        w.empty("a:avLst", &[]);
+        w.close("a:prstGeom");
+        w.close("pic:spPr");
+        w.close("pic:pic");
+        w.close("a:graphicData");
+        w.close("a:graphic");
+        w.close("wp:inline");
+        w.close("w:drawing");
+        w.close("w:numPicBullet");
+    }
     let mut nsids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for a in &doc.numbering.abstracts {
         w.open("w:abstractNum", &[("w:abstractNumId", &a.id.to_string())]);
@@ -300,6 +350,11 @@ fn write_level(w: &mut W, i: usize, l: &Level) {
         LevelSuffix::Nothing => w.val("w:suff", "nothing"),
     }
     w.val("w:lvlText", &l.text);
+    // A picture bullet draws in place of the level's text (Word's `w:lvlPicBulletId`), between
+    // `w:lvlText` and `w:lvlJc` in CT_Lvl's sequence.
+    if let Some(id) = l.pic {
+        w.val("w:lvlPicBulletId", &id.to_string());
+    }
     w.val("w:lvlJc", props::align_val(l.align));
     w.open("w:pPr", &[]);
     if let Some(t) = l.tab.filter(|t| t.is_finite()) {
