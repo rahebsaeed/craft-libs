@@ -48,6 +48,10 @@ pub struct Level {
     pub legal: bool,
     /// Paragraph style linked to this level (e.g. Heading 1 for outline numbering).
     pub style: Option<String>,
+    /// The picture bullet this level draws in place of its text (Word's `w:lvlPicBulletId`,
+    /// pointing at a [`PicBullet`]); `None` for a character or number label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pic: Option<u32>,
 }
 
 impl Default for Level {
@@ -66,8 +70,24 @@ impl Default for Level {
             tab: None,
             legal: false,
             style: None,
+            pic: None,
         }
     }
+}
+
+/// A picture bullet: the image a level with [`Level::pic`] set draws instead of its label text
+/// (Word's `w:numPicBullet`, which carries the image as a `w:drawing` of its own).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PicBullet {
+    /// The `w:numPicBulletId` levels refer to; unique within the numbering part.
+    pub id: u32,
+    /// The picture's bytes as a key into `Document::media`.
+    pub media: String,
+    /// The picture's natural size in points (the drawing's extent, Word scales the bullet with
+    /// the level's font size).
+    pub w: f32,
+    pub h: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -132,6 +152,9 @@ pub struct Num {
 pub struct Numbering {
     pub abstracts: Vec<AbstractNum>,
     pub nums: Vec<Num>,
+    /// Picture bullets (`w:numPicBullet`), the images levels with `pic` draw.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pic_bullets: Vec<PicBullet>,
 }
 
 /// Built-in list kinds for the Bullets / Numbering / Multilevel galleries.

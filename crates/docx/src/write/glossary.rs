@@ -81,7 +81,7 @@ impl Writer<'_> {
         let file = |p: &str| p.strip_prefix("word/").unwrap_or(p).to_string();
         prels.add(rt::STYLES, &file(styles), false);
         // Lists in entries need their definitions within the glossary's reach.
-        let lists = !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty();
+        let lists = !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() || !doc.numbering.pic_bullets.is_empty();
         if lists {
             prels.add(rt::NUMBERING, &file(numbering), false);
         }
@@ -89,7 +89,9 @@ impl Writer<'_> {
         push_part(entries, overrides, part, w.into_bytes(), GLOSSARY_CONTENT_TYPE, prels);
         push_part(entries, overrides, styles, styles_xml(self), &format!("{CT_WML}styles+xml"), PartRels::default());
         if lists {
-            push_part(entries, overrides, numbering, numbering_xml(doc), &format!("{CT_WML}numbering+xml"), PartRels::default());
+            let mut numbering_rels = PartRels::default();
+            let xml = numbering_xml(doc, self, &mut numbering_rels);
+            push_part(entries, overrides, numbering, xml, &format!("{CT_WML}numbering+xml"), numbering_rels);
         }
     }
 }

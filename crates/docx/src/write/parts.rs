@@ -142,9 +142,12 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor, options: WriteOptions)
 
     rels.add(rt::STYLES, "styles.xml", false);
     push_part(&mut entries, &mut overrides, "word/styles.xml", styles_xml(&mut wr), &format!("{CT_WML}styles+xml"), PartRels::default());
-    if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
+    if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() || !doc.numbering.pic_bullets.is_empty() {
         rels.add(rt::NUMBERING, "numbering.xml", false);
-        push_part(&mut entries, &mut overrides, "word/numbering.xml", numbering_xml(doc), &format!("{CT_WML}numbering+xml"), PartRels::default());
+        // The picture bullets' images hang off the numbering part's own relationships.
+        let mut numbering_rels = PartRels::default();
+        let xml = numbering_xml(doc, &mut wr, &mut numbering_rels);
+        push_part(&mut entries, &mut overrides, "word/numbering.xml", xml, &format!("{CT_WML}numbering+xml"), numbering_rels);
     }
     rels.add(rt::SETTINGS, "settings.xml", false);
     let (settings, settings_rels) = write_settings(doc, &wr, options)?;

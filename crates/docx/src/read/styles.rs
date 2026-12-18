@@ -3,6 +3,7 @@ use super::{
     TableStyleParts, VAlign, flag, int, props, tw, u32_of,
 };
 use crate::units::tw_i16;
+use craft_wordmodel::numbering::PicBullet;
 use craft_wordmodel::props::PropChange;
 use std::sync::Arc;
 
@@ -393,6 +394,29 @@ impl Reader<'_> {
 
     pub(super) fn read_numbering(&mut self, path: &str) -> Result<(), DocxError> {
         let Some(root) = self.xml(path)? else { return Ok(()) };
+        // Picture bullets first (CT_Numbering position 0): each holds a `w:drawing` whose image
+        // resolves through the numbering part's own relationships, as an inline picture's does
+        // through its story's. A bullet without its extent or blip isn't a picture bullet we can
+        // draw, so it isn't registered; its level then falls back to its text.
+        let nrels = self.pkg.rels(path);
+        let mut pic_bullets = Vec::new();
+        for pb in root.children("w:numPicBullet").take(1_000) {
+            let Some(id) = pb.attr("w:numPicBulletId").and_then(u32_of) else { continue };
+            let Some(inline) = pb.child("w:drawing").and_then(|d| d.child("wp:inline").or_else(|| d.child("wp:anchor"))) else { continue };
+            let emu_pt = |attr: &str| {
+                inline.child("wp:extent").and_then(|e| e.attr(attr)).and_then(|v| v.parse::<f64>().ok()).map(|emu| (emu / 12_700.0) as f32)
+            };
+            let (Some(w), Some(h)) = (emu_pt("cx"), emu_pt("cy")) else { continue };
+            let blip = inline
+                .child("a:graphic")
+                .and_then(|g| g.child("a:graphicData"))
+                .and_then(|gd| gd.child("pic:pic"))
+                .and_then(|p| p.child("pic:blipFill"))
+                .and_then(|bf| bf.child("a:blip"));
+            let Some(rid) = blip.and_then(|b| b.attr("r:embed")) else { continue };
+            let Some(media) = self.media_for(&nrels, rid) else { continue };
+            pic_bullets.push(PicBullet { id, media, w, h });
+        }
         let mut abstracts = Vec::new();
         let mut links: Vec<(u32, String)> = Vec::new();
         for a in root.children("w:abstractNum").take(10_000) {
@@ -467,6 +491,7 @@ impl Reader<'_> {
         }
         Arc::make_mut(&mut self.doc.numbering).abstracts = abstracts;
         Arc::make_mut(&mut self.doc.numbering).nums = nums;
+        Arc::make_mut(&mut self.doc.numbering).pic_bullets = pic_bullets;
         Ok(())
     }
 
@@ -484,6 +509,11 @@ impl Reader<'_> {
             lv.format = NumFormat::from_ooxml(f);
         }
         lv.text = l.child_val("w:lvlText").map(|t| t.chars().take(64).collect()).unwrap_or_default();
+        // A picture bullet draws in place of the text (Word's `w:lvlPicBulletId`); an id no
+        // `w:numPicBullet` defines stays set and simply resolves to no picture on our side.
+        if let Some(p) = l.child_val("w:lvlPicBulletId").and_then(u32_of) {
+            lv.pic = Some(p);
+        }
         if let Some(j) = l.child_val("w:lvlJc") {
             lv.align = props::align(j);
         }
