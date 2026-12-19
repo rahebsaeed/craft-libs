@@ -1147,7 +1147,16 @@ pub(crate) fn end_pass(ctx: &Context) {
             .find_map(|members| members.iter().rev().find(|entry| !entry.exiting && entry.takes_keys()).map(|top| (top, members)))
             .filter(|(top, _)| top.absorbs)
             .map(|(_, members)| {
-                members.iter().flat_map(|member| std::iter::once(member.rect).chain(member.anchor).chain(member.peers.iter().copied())).collect()
+                // A child viewport shows its family inside a window container, which roots the family there: the
+                // ground the overlays sit on, not one of their parts. Its rect is the whole window, so counting it
+                // would put every press of the window inside the zone and the absorbing layer on top would never
+                // see one outside itself — a menu in a second window would then close only when a row of it runs.
+                let ground = members.first().filter(|root| root.rank == Rank::Window && !root.absorbs).map(|root| root.id);
+                members
+                    .iter()
+                    .filter(|member| Some(member.id) != ground)
+                    .flat_map(|member| std::iter::once(member.rect).chain(member.anchor).chain(member.peers.iter().copied()))
+                    .collect()
             });
         (order, lifted, floats, asked)
     });
