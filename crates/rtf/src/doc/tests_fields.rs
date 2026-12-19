@@ -34,6 +34,17 @@ fn footer(d: &craft_wordmodel::Document) -> Vec<ParaFields> {
 }
 
 #[test]
+fn fields_written_back_come_back_as_the_same_fields() {
+    // A copy's RTF carries its fields: what Export writes, Import reads as the field it was, so a
+    // paste between programs keeps a page number a field instead of the text it showed.
+    let rtf = br"{\rtf1\ansi\pard Page {\field{\*\fldinst PAGE}{\fldrslt 7}} of {\field{\*\fldinst NUMPAGES}{\fldrslt 3}}\par}";
+    let d = import(rtf).unwrap();
+    let back = import(export(&d).as_bytes()).unwrap();
+    let f = fields_of(&back.body);
+    assert_eq!(f[0].1, [("PAGE".to_string(), "7".to_string(), false), ("NUMPAGES".to_string(), "3".to_string(), false)], "{f:?}");
+}
+
+#[test]
 fn a_page_field_in_the_footer_is_a_field_not_its_stored_number() {
     // As Word writes it: the text before the field has the same formatting as its result.
     let rtf = br"{\rtf1\ansi\sectd
