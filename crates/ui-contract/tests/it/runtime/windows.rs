@@ -7391,3 +7391,33 @@ fn native_geometry_survives_root_passes_and_reports_only_update_changed_axes() {
         });
     }
 }
+
+/// A menu opened inside a window of its own closes on a press in that window away from it: the window container that
+/// roots the menu's family there is the ground the menu sits on, not one of its parts. Counting the container would
+/// put the whole window in the menu's absorb zone, so no press in the window would ever be outside the menu and it
+/// would close only when a row of it runs.
+#[trial]
+fn a_menu_in_a_child_window_closes_on_a_press_away_in_that_window() {
+    let windows = Windows::new();
+    let closed = RefCell::new(Vec::new());
+    let open = Cell::new(false);
+    let frame = |child: Vec<Event>| {
+        windows.frame(vec![], child, |ui| {
+            Palette::new("tool", Some(WindowSpec::tool())).show(ui, |ui, _| {
+                if open.get() {
+                    Capture { common: Common::new(), props: menu_layer(), closed: &closed }.id_salt("menu").show(ui, |_, _| {});
+                }
+            });
+        })
+    };
+    frame(vec![]);
+    open.set(true);
+    frame(vec![]);
+    frame(vec![]);
+    // The menu hangs from (20, 20) below its anchor: the far corner of the 400x300 window is away from it.
+    let away = Pos2::new(380.0, 280.0);
+    frame(vec![moved(away), press(away)]);
+    frame(vec![release(away)]);
+    frame(vec![]);
+    assert!(closed.borrow().contains(&CloseReason::Outside), "the press away from the menu in its own window closes it: {:?}", closed.borrow());
+}
