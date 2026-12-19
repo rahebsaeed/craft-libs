@@ -581,7 +581,16 @@ impl Writer {
                 Inline::Ruby { base, fmt, .. } => self.run(base, fmt, out),
                 // ASK and SET show nothing (see `model::shows_nothing`).
                 Inline::Field { instr, .. } if model::shows_nothing(instr) => {}
-                Inline::Field { result, fmt, .. } | Inline::Control { text: result, fmt, .. } => self.run(result, fmt, out),
+                // A field as Word writes one: its instruction and its result between the field's
+                // braces, so a paste reads the field back (`{\field{\*\fldinst…}{\fldrslt…}}`).
+                // The layout recomputes the result of the page fields; the others keep the text
+                // they show, which is what the reader puts back for them.
+                Inline::Field { instr, result, fmt, .. } => {
+                    out.push_str(&format!("{{\\field{{\\*\\fldinst{{{}}}}}{{\\fldrslt{{", esc(instr)));
+                    self.run(result, fmt, out);
+                    out.push_str("}}}");
+                }
+                Inline::Control { text: result, fmt, .. } => self.run(result, fmt, out),
                 Inline::Figure(_)
                 | Inline::Chart(_)
                 | Inline::Equation { .. }
@@ -900,7 +909,10 @@ pub fn export_with_generator(doc: &Document, generator: &str) -> String {
         None => (None, Vec::new()),
     };
     let doc = marked.as_ref().unwrap_or(doc);
-    let flow = model::from_doc_tracked(doc);
+    // Fields as fields (`FlowOpts::fields`), so `{\field{\*\fldinst…}{\fldrslt…}}` reaches the
+    // file and a paste reads the field back; without the flag the flow flattens them to their
+    // result's text and the field is gone.
+    let flow = model::from_doc_with(doc, model::FlowOpts { tracked: true, fields: true, ..model::FlowOpts::default() });
     let base_font = doc.styles.default_chr.font.clone().unwrap_or_else(|| craft_wordmodel::styles::BODY_FONT.to_string());
     let mut w = Writer { marks, t: Tables::new(base_font), lists: Vec::new(), authors: None, base: Fmt::default(), sections: Vec::new(), sect_i: 0 };
     let mut body = String::new();
