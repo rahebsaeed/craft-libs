@@ -535,7 +535,11 @@ pub(crate) fn give_back(ctx: &Context, to: Id, lent: Lent) {
                 back.push((from, own.items.remove(at)));
             }
         }
-        let nudge = lent.nudge.and_then(|from| own.nudge.take().map(|nudge| (from, nudge)));
+        // The take stays inside the match: `zip` would take `own.nudge` even where nothing is lent back for it.
+        let nudge = match lent.nudge {
+            Some(from) => own.nudge.take().map(|nudge| (from, nudge)),
+            None => None,
+        };
         let taken = lent_items - back.len() + usize::from(lent.nudge.is_some() && nudge.is_none());
         stage.lent_taken += taken as u64;
         for (from, item) in back {
