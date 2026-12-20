@@ -35,7 +35,7 @@ mod styles;
 
 pub(crate) use bibliography::from_source_type;
 pub(crate) use parts::write_parts;
-use parts::{content_type_for, push_part, sniff};
+use parts::{push_part, sniff};
 use settings::note_id_base;
 pub(crate) use settings::{ANONYMOUS_AUTHOR, ANONYMOUS_INITIALS, annotation_author, durable_id_ok};
 use styles::{numbering_xml, styles_xml};
@@ -206,8 +206,13 @@ impl Writer<'_> {
         let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (key, bytes) in &self.doc.media {
             let clean: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).take(80).collect();
-            let has_known_ext = clean.rsplit_once('.').is_some_and(|(s, _)| !s.is_empty()) && content_type_for(&clean) != "application/octet-stream";
-            let mut base = if has_known_ext && !clean.starts_with('.') {
+            // A key's own extension is its own: a 3-D model (`image1.glb`) or any part name this
+            // writer has no registered content type for keeps its name, instead of being
+            // re-sniffed into an image's extension — the bytes are what they are, and a renamed
+            // part would say something false about them. A key with no extension is still
+            // sniffed, as before.
+            let has_own_ext = clean.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && !e.is_empty());
+            let mut base = if has_own_ext && !clean.starts_with('.') {
                 clean
             } else {
                 let stem = clean.trim_matches('.');

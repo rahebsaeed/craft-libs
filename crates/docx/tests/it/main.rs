@@ -33,6 +33,7 @@ mod locked_canvas;
 mod malformed;
 mod math_normal_text;
 mod missing_pictures;
+mod model_media;
 mod nested_block_controls;
 mod note_comments;
 mod partial_table_margins;
