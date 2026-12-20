@@ -257,11 +257,15 @@ impl Strip<'_> {
             }
             KeyEvent::Clip { command, pasted, mods } if (self.edits)(command) && clip_is_edit(mods) => {
                 batch.clips.push((command, batch.place));
-                // A paste of text and one of an image in the same pass are one paste of both.
+                // A paste of text and one of an image in the same pass are one paste of both. An empty text is no
+                // content: the event still carries the chord, but a field must not replace its selection with nothing.
                 if let Some(pasted) = pasted {
-                    let content = batch.paste.get_or_insert_default();
-                    content.text = pasted.text.or(content.text.take());
-                    content.image = pasted.image.or(content.image.take());
+                    let text = pasted.text.filter(|text| !text.is_empty());
+                    if text.is_some() || pasted.image.is_some() {
+                        let content = batch.paste.get_or_insert_default();
+                        content.text = text.or(content.text.take());
+                        content.image = pasted.image.or(content.image.take());
+                    }
                 }
                 false
             }
@@ -277,9 +281,14 @@ impl Strip<'_> {
                 // the event. A paste's content goes with the command the chord fires.
                 let left = pasted.clone();
                 if let Some(pasted) = pasted.filter(|_| command == EditCommand::Paste) {
-                    let content = batch.app_paste.get_or_insert_default();
-                    content.text = pasted.text.or(content.text.take());
-                    content.image = pasted.image.or(content.image.take());
+                    // An empty text is no content: the event still fires the chord, but the app must not receive a
+                    // paste that holds nothing (its Paste reads the clipboard itself).
+                    let text = pasted.text.filter(|text| !text.is_empty());
+                    if text.is_some() || pasted.image.is_some() {
+                        let content = batch.app_paste.get_or_insert_default();
+                        content.text = text.or(content.text.take());
+                        content.image = pasted.image.or(content.image.take());
+                    }
                 }
                 let (key, input) = clip_chord(command, mods);
                 let sent = batch

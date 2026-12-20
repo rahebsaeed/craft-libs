@@ -1901,6 +1901,41 @@ fn a_pasted_image_runs_the_paste_a_pasted_text_runs() {
     assert_eq!(clipboard_with_canvas(typing, image), (true, Vec::new()), "the canvas's paste stays in egui and fires nothing");
 }
 
+/// A paste event whose quick reads found no content (a clipboard offering only formats they do not ask for, such as
+/// `text/html`) still carries the chord: the app's Paste runs for it, and a focused framework field is given no
+/// content, so its selection is not replaced with nothing.
+#[trial]
+fn an_empty_paste_event_carries_the_chord_and_gives_a_field_nothing() {
+    assert_eq!(
+        clipboard_with_canvas(KeyUse::CANVAS, Event::Paste(String::new())).1,
+        [EditCommands::Paste.id()],
+        "the app's Paste runs for an empty paste event, as for pasted text"
+    );
+    let framework = named_id("framework field");
+    let read = Rc::new(RefCell::new(None::<Option<Arc<str>>>));
+    let held = Rc::clone(&read);
+    let mut show = move |ui: &mut Ui| {
+        *held.borrow_mut() = Some(crate::runtime::keys::pasted_text(ui.ctx(), framework));
+        framework_field(ui, framework);
+    };
+    let mut frames = Frames::new();
+    frames.frame(Vec::new(), &mut show);
+    request(&frames.ctx, FocusTarget::Id(framework));
+    frames.frame(Vec::new(), &mut show);
+    frames.frame(vec![Event::Paste("x".to_owned())], &mut show);
+    assert_eq!(
+        read.borrow().as_ref().map(|content| content.as_ref().map(Arc::as_ref)),
+        Some(Some("x")),
+        "a paste with text still gives the field its text"
+    );
+    frames.frame(vec![Event::Paste(String::new())], &mut show);
+    assert_eq!(
+        read.borrow().as_ref().map(|content| content.as_ref().map(Arc::as_ref)),
+        Some(None),
+        "an empty paste event gives the field no content: it must not replace its selection with nothing"
+    );
+}
+
 /// What an F6 press did under `overrides`: whether it reached egui, and the ids of the commands it fired.
 fn f6_under(overrides: Option<craft_keymap::Overrides>) -> (bool, Vec<String>) {
     let (host, show) = host_window();
