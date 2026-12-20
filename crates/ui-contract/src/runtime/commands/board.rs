@@ -2498,7 +2498,7 @@ pub(crate) fn begin(ctx: &Context) {
                 fired.extend(settle(wait.take(), time, Some(shortcut.place)));
                 let typing = typing_at(shortcut);
                 // A hold binding the keyboard's place does not reach is unbound there (`hold_of`).
-                let hold = key.filter(|_| !typing && !modal_at_start).and_then(|key| hold_of(shortcut, typing).map(|hold| (key, hold)));
+                let hold = key.filter(|_| !typing && !modal_at_start).zip(hold_of(shortcut, typing));
                 // A hold binding whose command is disabled where the press lands is passed over as a disabled press
                 // binding is: nothing waits on the key, and the press runs the key's enabled tap, or is left over where
                 // the key's other bindings are disabled too. The hold's command is then the one the app hears of below.
