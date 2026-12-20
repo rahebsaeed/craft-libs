@@ -138,6 +138,18 @@ fn clip_is_edit(mods: Mods) -> bool {
     !((mods.cmd || mods.ctrl) && (mods.shift || mods.alt))
 }
 
+/// Merges a clipboard event's content into a paste slot: an empty text is no content, so a field
+/// must not replace its selection with nothing; a text or image joins what an earlier event in the
+/// pass put there.
+fn merge_pasted(slot: &mut Option<commands::ClipContent>, pasted: commands::ClipContent) {
+    let text = pasted.text.filter(|text| !text.is_empty());
+    if text.is_some() || pasted.image.is_some() {
+        let content = slot.get_or_insert_default();
+        content.text = text.or(content.text.take());
+        content.image = pasted.image.or(content.image.take());
+    }
+}
+
 impl Strip<'_> {
     /// Whether an Alt press matches an enabled shortcut, including a hold. The menu bar yields to it.
     /// Text ownership is recorded separately, with top-row Alt-only digits limited to their matching digit off macOS.
@@ -260,12 +272,7 @@ impl Strip<'_> {
                 // A paste of text and one of an image in the same pass are one paste of both. An empty text is no
                 // content: the event still carries the chord, but a field must not replace its selection with nothing.
                 if let Some(pasted) = pasted {
-                    let text = pasted.text.filter(|text| !text.is_empty());
-                    if text.is_some() || pasted.image.is_some() {
-                        let content = batch.paste.get_or_insert_default();
-                        content.text = text.or(content.text.take());
-                        content.image = pasted.image.or(content.image.take());
-                    }
+                    merge_pasted(&mut batch.paste, pasted);
                 }
                 false
             }
@@ -283,12 +290,7 @@ impl Strip<'_> {
                 if let Some(pasted) = pasted.filter(|_| command == EditCommand::Paste) {
                     // An empty text is no content: the event still fires the chord, but the app must not receive a
                     // paste that holds nothing (its Paste reads the clipboard itself).
-                    let text = pasted.text.filter(|text| !text.is_empty());
-                    if text.is_some() || pasted.image.is_some() {
-                        let content = batch.app_paste.get_or_insert_default();
-                        content.text = text.or(content.text.take());
-                        content.image = pasted.image.or(content.image.take());
-                    }
+                    merge_pasted(&mut batch.app_paste, pasted);
                 }
                 let (key, input) = clip_chord(command, mods);
                 let sent = batch
