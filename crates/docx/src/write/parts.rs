@@ -527,6 +527,11 @@ pub(super) fn content_type_for(file: &str) -> &'static str {
         "emf" => "image/x-emf",
         "wmf" => "image/x-wmf",
         "ico" => "image/x-icon",
+        // 3-D model files, by their registered types (IANA for glTF's two, the 3MF spec for
+        // its package): a model keeps its own part name and says what it is.
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "3mf" => "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
         _ => "application/octet-stream",
     }
 }
@@ -553,5 +558,29 @@ pub(super) fn sniff(bytes: &[u8]) -> &'static str {
         "svg"
     } else {
         "bin"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_type_for;
+
+    /// The model formats keep their registered content types, pictures are unchanged, and
+    /// anything else is honestly `application/octet-stream` (an `.stl` has no registered type;
+    /// its part still keeps its own name — see the `model_media` integration test).
+    #[test]
+    fn content_types_by_extension() {
+        for (ext, want) in [
+            ("png", "image/png"),
+            ("wmf", "image/x-wmf"),
+            ("glb", "model/gltf-binary"),
+            ("gltf", "model/gltf+json"),
+            ("3mf", "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"),
+            ("stl", "application/octet-stream"),
+            ("obj", "application/octet-stream"),
+        ] {
+            assert_eq!(content_type_for(&format!("image1.{ext}")), want, "{ext}");
+        }
+        assert_eq!(content_type_for("noext"), "application/octet-stream");
     }
 }
