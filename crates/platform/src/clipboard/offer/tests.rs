@@ -389,6 +389,55 @@ fn a_wayland_offer_serves_plain_text_from_the_text_only() {
     }
 }
 
+// An X11 copy serves its plain text under every name a reader asks it by: a compositor's
+// bridge maps a Wayland `text/plain` read to `STRING` when the owner offers it, and otherwise
+// requests the literal `text/plain` atom — arboard stored neither, so a browser pasted an
+// empty box while `UTF8_STRING` and `text/html` still read.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn an_x11_offer_serves_plain_text_under_every_plain_target() {
+    use super::Plan;
+    use super::unix::x11_offered;
+    use crate::clipboard::types::{ClipboardImage, Flavor, HTML, PNG};
+
+    let plain_names = ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "STRING", "TEXT"];
+    let served = |offered: &[(&str, Vec<u8>)], name: &str| offered.iter().find(|&&(target, _)| target == name).map(|(_, data)| data.clone());
+
+    // HTML with its text beside it: the markup under `text/html`, the text under every name.
+    let flavors = [Flavor::new(HTML, b"<b>hi</b>".to_vec()), Flavor::text("hi there")];
+    let (_, offered) = x11_offered(&Plan::new(&flavors, None)).expect("offered").expect("an X11 offer");
+    assert_eq!(served(&offered, "text/html").as_deref(), Some(&b"<b>hi</b>"[..]));
+    for name in plain_names {
+        assert_eq!(served(&offered, name).as_deref(), Some(&b"hi there"[..]), "{name}");
+    }
+
+    // Text alone.
+    let flavors = [Flavor::text("only text")];
+    let (_, offered) = x11_offered(&Plan::new(&flavors, None)).expect("offered").expect("an X11 offer");
+    for name in plain_names {
+        assert_eq!(served(&offered, name).as_deref(), Some(&b"only text"[..]), "{name}");
+    }
+    assert_eq!(served(&offered, "text/html"), None);
+
+    // HTML with no text beside it: no plain text is fabricated from the markup.
+    let flavors = [Flavor::new(HTML, b"<b>x</b>".to_vec())];
+    let (_, offered) = x11_offered(&Plan::new(&flavors, None)).expect("offered").expect("an X11 offer");
+    assert_eq!(served(&offered, "text/html").as_deref(), Some(&b"<b>x</b>"[..]));
+    for name in plain_names {
+        assert_eq!(served(&offered, name), None, "{name}");
+    }
+
+    // A bitmap goes out as its PNG.
+    let image = ClipboardImage { width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
+    let flavors = [Flavor::rgba8(&image)];
+    let (_, offered) = x11_offered(&Plan::new(&flavors, None)).expect("offered").expect("an X11 offer");
+    assert!(served(&offered, PNG).is_some_and(|png| png.starts_with(b"\x89PNG")), "the PNG signature");
+
+    // Copied files leave the write to arboard.
+    let flavors = [Flavor::files(&[std::env::temp_dir().join("a.pdf")])];
+    assert!(x11_offered(&Plan::new(&flavors, None)).expect("offered").is_none());
+}
+
 /// Ported from WordCraft (#7317). An X11 property read is taken only when it came whole and within the cap: over the
 /// cap, or with bytes still left to read, it is refused rather than pasted truncated.
 #[cfg(all(unix, not(target_os = "macos")))]

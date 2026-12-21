@@ -4,10 +4,10 @@
 //! What it can't hold goes beside it where the platform lets a second writer add formats: on
 //! Windows and macOS RTF, MathML, SVG, PDF (macOS only: Windows has no standard PDF format) and
 //! (beside a bitmap) PNG and HTML, after arboard's write; on Wayland everything in one offer. On
-//! X11 arboard owns the selection and serves only its own targets, so a copy there carries text
-//! and HTML, or the bitmap, alone. Reading another program's RTF, SVG and PDF works on all four
-//! (PDF except on Windows), and the PNG a write added beside its bitmap reads back on Windows,
-//! macOS and Wayland.
+//! X11 this process owns the selection and serves text and HTML, or the bitmap, with every
+//! plain-text target a reader asks the copy by — a file list goes to arboard. Reading another
+//! program's RTF, SVG and PDF works on all four (PDF except on Windows), and the PNG a write
+//! added beside its bitmap reads back on Windows, macOS and Wayland.
 
 #[cfg(target_os = "macos")]
 mod macos;
