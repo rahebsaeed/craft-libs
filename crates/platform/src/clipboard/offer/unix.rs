@@ -2,8 +2,10 @@
 //!
 //! Wayland when `WAYLAND_DISPLAY` is set and the compositor has a data-control protocol, else
 //! X11: the order arboard picks its own backend in. On Wayland a write is one offer from
-//! `wl_clipboard_rs::copy` with SVG, PDF, the PNG of a bitmap and the owner marker in it; on X11 arboard owns the selection, and
-//! ownership is the selection owner being the window arboard set.
+//! `wl_clipboard_rs::copy` with SVG, PDF, the PNG of a bitmap and the owner marker in it; on X11
+//! this process owns the selection itself — a hidden window that serves every target a reader
+//! asks the copy by, `STRING` and `text/plain` included, which arboard's own owner refused by
+//! exact format match — and a file list goes to arboard.
 
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
@@ -22,6 +24,12 @@ const UTF8_TEXT: &str = "text/plain;charset=utf-8";
 /// wl-clipboard-rs would fill them from the first type it counts as text, which can be HTML or
 /// SVG markup (any type ending in `xml`).
 const TEXT_ALIASES: [&str; 5] = [UTF8_TEXT, "text/plain", "UTF8_STRING", "STRING", "TEXT"];
+/// The X11 targets a plain-text copy serves its bytes under: `UTF8_STRING` for readers that
+/// prefer UTF-8, the `text/plain` names a compositor's bridge reads a Wayland client's paste
+/// from — mutter maps `text/plain` to `STRING` when the owner offers it, and otherwise requests
+/// the literal `text/plain` atom, neither of which arboard stored, so a browser pasted an empty
+/// box — and `TEXT` for ICCCM readers.
+const X11_TEXT_TARGETS: [&str; 6] = ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "STRING", "TEXT"];
 /// The MIME type of the owner marker in a Wayland offer.
 const OWNER_MIME: &str = "application/x-craft-clipboard-owner";
 /// RTF types a clipboard may offer, best first.
@@ -49,16 +57,30 @@ static X11_LOGGED: AtomicBool = AtomicBool::new(false);
 pub(super) struct State {
     x11: Reopen<x11::Targets>,
     mark: Mark,
+    /// This process's own X11 selection owner, started the first write that needs it.
+    owner: Option<x11::Owner>,
 }
 
 impl State {
     pub(super) fn new() -> Self {
-        Self { x11: Reopen::new(&X11_LOGGED).named("the X11 connection for the clipboard's formats"), mark: Mark::Nothing }
+        Self { x11: Reopen::new(&X11_LOGGED).named("the X11 connection for the clipboard's formats"), mark: Mark::Nothing, owner: None }
     }
 
     /// Nothing this process wrote is on offer any more.
     pub(super) fn forget(&mut self) {
         self.mark = Mark::Nothing;
+        if let Some(owner) = &self.owner {
+            owner.clear();
+        }
+    }
+
+    /// The selection claimed with `offered` and served by this process's own owner; `false`
+    /// when it can't run — no X11 display — so the write falls back to arboard.
+    fn serve(&mut self, offered: WaylandOffer) -> bool {
+        if self.owner.is_none() {
+            self.owner = x11::Owner::start();
+        }
+        self.owner.as_ref().is_some_and(|owner| owner.write(offered))
     }
 
     /// The connection, opened again after a failure only once its wait is over: the paste probe
@@ -234,10 +256,55 @@ fn wayland_write(plan: &Plan<'_>, owner: &[u8]) -> Result<Option<usize>, Clipboa
     Ok(Some(first))
 }
 
+/// The plan as the X11 targets this process serves itself, and the index of the first flavour
+/// written: `None` when the plan needs arboard (a file list).
+///
+/// arboard stored only `UTF8_STRING` and `text/html` and answered a request by exact format
+/// match, so a reader asking for `STRING` or `text/plain` — what a compositor's bridge maps a
+/// Wayland `text/plain` paste read to — was refused and the paste came back empty in a
+/// browser. The plain text therefore goes out under every name a reader asks a plain-text copy
+/// by, with the HTML or the bitmap beside it that arboard alone used to carry.
+pub(super) fn x11_offered(plan: &Plan<'_>) -> Result<Option<(usize, WaylandOffer)>, ClipboardError> {
+    let primary = plan.primary().ok_or(ClipboardError::NoFormat)?;
+    let (index, offered) = match primary {
+        Primary::Picture => {
+            let picture = plan.picture.as_ref().ok_or(ClipboardError::NoFormat)?;
+            let png = match picture.png {
+                Some(png) => png.to_vec(),
+                None => encode_png(&picture.pixels)?,
+            };
+            (picture.index, vec![(PNG, png)])
+        }
+        Primary::Rich => match (&plan.html, &plan.text) {
+            (Some(html), alt) => {
+                let mut offered = vec![(HTML, html.text.as_bytes().to_vec())];
+                if let Some(text) = alt {
+                    offered.extend(X11_TEXT_TARGETS.map(|target| (target, text.text.as_bytes().to_vec())));
+                }
+                (html.index, offered)
+            }
+            (None, Some(text)) => (text.index, X11_TEXT_TARGETS.map(|target| (target, text.text.as_bytes().to_vec())).into()),
+            (None, None) => return Err(ClipboardError::NoFormat),
+        },
+        Primary::Files => return Ok(None),
+    };
+    Ok(Some((index, offered)))
+}
+
 pub(super) fn write(handle: &mut arboard::Clipboard, state: &mut State, plan: &Plan<'_>, owner: &[u8]) -> Result<usize, ClipboardError> {
     let wayland = wayland_types().is_some();
     if wayland && let Some(index) = wayland_write(plan, owner)? {
         state.forget();
+        return Ok(index);
+    }
+    // On X11 this process serves the formats arboard refused, so a plain-text copy also answers
+    // `STRING` and `text/plain`; a file list stays with arboard.
+    if !wayland
+        && let Some((index, offered)) = x11_offered(plan)?
+        && state.serve(offered)
+    {
+        let recorded = state.targets().and_then(x11::Targets::owner);
+        state.mark = recorded.map_or(Mark::Unmarked, Mark::X11);
         return Ok(index);
     }
     let (index, _) = arboard_write(handle, plan)?;
@@ -371,17 +438,24 @@ pub(super) fn owns(state: &mut State, owner: &[u8]) -> Option<bool> {
     Some(current == Some(recorded))
 }
 
-/// The X11 CLIPBOARD selection: its owner's `TARGETS` on a cached connection, and its content
-/// read into a property of a hidden window, neither of which arboard offers.
+/// The X11 CLIPBOARD selection: this process's own owner — the hidden window that serves the
+/// targets a copy goes out under — beside the reader of another owner's `TARGETS` and content,
+/// neither of which arboard offers.
 mod x11 {
     use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, GetPropertyReply, Property, Window, WindowClass};
+    use x11rb::protocol::xproto::{
+        Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, GetPropertyReply, PropMode, Property, SELECTION_NOTIFY_EVENT,
+        SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
+    };
     use x11rb::rust_connection::RustConnection;
+    // The `change_property8`/`change_property32` helpers, beside the core `ConnectionExt`.
+    use x11rb::wrapper::ConnectionExt as _;
     use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
+    use super::WaylandOffer;
     use crate::clipboard::types::ClipboardError;
 
     /// How long a `TARGETS` request waits for the owner. The probe's worker waits, not the UI.
@@ -599,5 +673,189 @@ mod x11 {
             return Err(ClipboardError::TooLarge { limit });
         }
         Ok(Some(reply.value))
+    }
+
+    /// What the offer's owner thread is told.
+    enum Command {
+        /// These targets on the clipboard; the reply is sent once the selection is claimed.
+        Offer(WaylandOffer, std::sync::mpsc::Sender<()>),
+        /// Give the selection up and serve nothing.
+        Clear,
+    }
+
+    /// This process's X11 selection owner: a hidden window that owns CLIPBOARD and answers its
+    /// requests, so a copy serves every target a reader asks it by — arboard's `UTF8_STRING`
+    /// and `text/html` beside the `STRING` and `text/plain` names a compositor's bridge reads
+    /// a browser's paste from, which arboard refused by exact format match.
+    pub(super) struct Owner {
+        commands: std::sync::mpsc::Sender<Command>,
+    }
+
+    impl Owner {
+        /// The owner, or `None` without an X11 display to own the selection on.
+        pub(super) fn start() -> Option<Self> {
+            let (commands, inbox) = std::sync::mpsc::channel();
+            let (ready, started) = std::sync::mpsc::channel();
+            std::thread::Builder::new().name("craft clipboard offer".to_owned()).spawn(move || serve(inbox, ready)).ok()?;
+            started.recv().ok()?.ok()?;
+            Some(Self { commands })
+        }
+
+        /// The selection claimed with `offered`; `false` when the owner thread is gone, so the
+        /// write falls back to arboard.
+        pub(super) fn write(&self, offered: WaylandOffer) -> bool {
+            let (ack, claimed) = std::sync::mpsc::channel();
+            self.commands.send(Command::Offer(offered, ack)).is_ok() && claimed.recv().is_ok()
+        }
+
+        /// Nothing of this process's is on offer any more.
+        pub(super) fn clear(&self) {
+            let _ = self.commands.send(Command::Clear);
+        }
+    }
+
+    /// The owner's thread: connect, then claim and serve until the connection or the process
+    /// ends. `Err` when there is no display to own the selection on.
+    fn serve(inbox: std::sync::mpsc::Receiver<Command>, ready: std::sync::mpsc::Sender<Result<(), String>>) {
+        let Some(mut server) = Server::open() else {
+            let _ = ready.send(Err("no X11 display for the clipboard offer".to_owned()));
+            return;
+        };
+        let _ = ready.send(Ok(()));
+        server.run(inbox);
+    }
+
+    /// The owner's connection, window and the targets it serves.
+    struct Server {
+        conn: RustConnection,
+        window: Window,
+        clipboard: Atom,
+        targets: Atom,
+        save_targets: Atom,
+        /// The clipboard-manager selection a copy is handed to, as arboard handed it.
+        manager: Atom,
+        /// Where a manager's answer to that handoff lands; its content is never read.
+        handoff: Atom,
+        offered: Vec<(Atom, Vec<u8>)>,
+    }
+
+    impl Server {
+        fn open() -> Option<Self> {
+            let (conn, screen) = RustConnection::connect(None).ok()?;
+            let root = conn.setup().roots.get(screen)?.root;
+            let window = conn.generate_id().ok()?;
+            // Selection events are sent to their window whatever its mask, so nothing is asked
+            // for here.
+            conn.create_window(
+                COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new(),
+            )
+            .ok()?;
+            let clipboard = atom(&conn, b"CLIPBOARD")?;
+            let targets = atom(&conn, b"TARGETS")?;
+            let save_targets = atom(&conn, b"SAVE_TARGETS")?;
+            let manager = atom(&conn, b"CLIPBOARD_MANAGER")?;
+            let handoff = atom(&conn, b"CRAFT_CLIPBOARD_HANDOFF")?;
+            Some(Self { conn, window, clipboard, targets, save_targets, manager, handoff, offered: Vec::new() })
+        }
+
+        /// The owner's loop: the commands a write sends first, then whatever the server has.
+        fn run(&mut self, inbox: std::sync::mpsc::Receiver<Command>) {
+            use std::sync::mpsc::TryRecvError;
+            loop {
+                loop {
+                    match inbox.try_recv() {
+                        Ok(Command::Offer(offered, ack)) => {
+                            self.claim(offered);
+                            let _ = ack.send(());
+                        }
+                        Ok(Command::Clear) => self.release(),
+                        Err(TryRecvError::Empty) => break,
+                        // The offer was dropped with the state: nothing is served any more.
+                        Err(TryRecvError::Disconnected) => return,
+                    }
+                }
+                match self.conn.poll_for_event() {
+                    Ok(Some(event)) => self.handle(event),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+                    Err(_) => return,
+                }
+            }
+        }
+
+        /// These targets on offer, the selection claimed, and the clipboard manager invited to
+        /// keep the copy, as arboard invited it after its own write. Without an owner of
+        /// `CLIPBOARD_MANAGER` the server answers the invitation at once and nothing comes of
+        /// it; a manager that accepted reads the copy back from here as further requests.
+        fn claim(&mut self, offered: WaylandOffer) {
+            let mut stored = Vec::with_capacity(offered.len());
+            for (name, bytes) in offered {
+                if let Some(target) = atom(&self.conn, name.as_bytes()) {
+                    stored.push((target, bytes));
+                }
+            }
+            self.offered = stored;
+            let _ = self.conn.set_selection_owner(self.window, self.clipboard, CURRENT_TIME);
+            let _ = self.conn.convert_selection(self.window, self.manager, self.save_targets, self.handoff, CURRENT_TIME);
+            let _ = self.conn.flush();
+        }
+
+        /// Nothing on offer, and the selection given up.
+        fn release(&mut self) {
+            self.offered.clear();
+            let _ = self.conn.set_selection_owner(NONE, self.clipboard, CURRENT_TIME);
+            let _ = self.conn.flush();
+        }
+
+        fn handle(&mut self, event: Event) {
+            match event {
+                Event::SelectionRequest(request) if request.selection == self.clipboard => self.serve_request(&request),
+                // Another program copied — its owner answers from now on, and these targets
+                // wait for the next write, which claims the selection again. A manager's answer
+                // to the handoff lands here too and is of no further use.
+                _ => {}
+            }
+        }
+
+        /// One request answered: the target list, the stored bytes, or a refusal — a name
+        /// nothing is stored under, `SAVE_TARGETS` included, which arboard advertised and
+        /// refused the same way.
+        fn serve_request(&mut self, request: &SelectionRequestEvent) {
+            // A requestor that named no property gets the selection atom, as ICCCM allows.
+            let property = if request.property == NONE { request.selection } else { request.property };
+            let answered = if request.target == self.targets {
+                let mut list: Vec<Atom> = self.offered.iter().map(|&(target, _)| target).collect();
+                list.extend([self.targets, self.save_targets]);
+                self.conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &list).is_ok()
+            } else if let Some((_, bytes)) = self.offered.iter().find(|&&(target, _)| target == request.target) {
+                self.conn.change_property8(PropMode::REPLACE, request.requestor, property, request.target, bytes).is_ok()
+            } else {
+                false
+            };
+            let _ = self.conn.send_event(
+                false,
+                request.requestor,
+                EventMask::NO_EVENT,
+                SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: request.sequence,
+                    time: request.time,
+                    requestor: request.requestor,
+                    selection: request.selection,
+                    target: request.target,
+                    property: if answered { property } else { NONE },
+                },
+            );
+            let _ = self.conn.flush();
+        }
     }
 }
