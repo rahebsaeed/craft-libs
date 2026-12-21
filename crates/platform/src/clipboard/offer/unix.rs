@@ -43,6 +43,12 @@ const BMP_ALIASES: [&str; 2] = ["image/bmp", "image/x-bmp"];
 const RESERVED_MIMES: [&str; 4] = [URI_LIST, GNOME_COPIED_FILES, PORTAL_FILE_TRANSFER, OWNER_MIME];
 /// The MIME type of the owner marker in a Wayland offer.
 const OWNER_MIME: &str = "application/x-craft-clipboard-owner";
+/// The X11 targets a plain-text copy serves its bytes under: `UTF8_STRING` for readers that
+/// prefer UTF-8, the `text/plain` names a compositor's bridge reads a Wayland client's paste
+/// from — mutter maps `text/plain` to `STRING` when the owner offers it, and otherwise requests
+/// the literal `text/plain` atom, neither of which the offer stored, so a browser pasted an
+/// empty box — and `TEXT` for ICCCM readers.
+const X11_TEXT_TARGETS: [&str; 6] = ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "STRING", "TEXT"];
 /// RTF types a clipboard may offer, best first.
 const RTF_MIMES: [&str; 3] = ["text/rtf", "application/rtf", "text/richtext"];
 /// Most formats looked at, so a hostile owner's list can't make the app allocate without end.
@@ -599,6 +605,27 @@ pub(super) fn try_wayland_write(state: &mut State, plan: &Plan<'_>, owner: &[u8]
     }
 }
 
+/// The X11 targets and their bytes for a rich-text plan.
+type X11Parts = Vec<(&'static str, Vec<u8>)>;
+
+/// The X11 parts of a rich-text plan: the plain text under every target a reader asks it by,
+/// with the HTML beside it when the plan has some and no plain text fabricated from the markup.
+pub(super) fn x11_rich_parts(plan: &Plan<'_>) -> Result<(usize, X11Parts), ClipboardError> {
+    let mut parts = Vec::new();
+    if let Some(text) = &plan.text {
+        for target in X11_TEXT_TARGETS {
+            parts.push((target, text.text.as_bytes().to_vec()));
+        }
+    }
+    let index = if let Some(html) = &plan.html {
+        parts.push((HTML, html.text.as_bytes().to_vec()));
+        html.index
+    } else {
+        plan.text.as_ref().ok_or(ClipboardError::NoFormat)?.index
+    };
+    Ok((index, parts))
+}
+
 /// Publishes primary content through the shared X11 offer or the Wayland handle.
 pub(super) fn write_arboard(handle: &mut arboard::Clipboard, state: &mut State, plan: &Plan<'_>) -> Result<usize, ClipboardError> {
     let data_control = data_control_types(state).is_some();
@@ -620,19 +647,7 @@ pub(super) fn write_arboard(handle: &mut arboard::Clipboard, state: &mut State, 
             published_files = Some(paths);
             (files.index, vec![(URI_LIST, bytes)])
         }
-        Primary::Rich => {
-            let mut parts = Vec::new();
-            if let Some(text) = &plan.text {
-                parts.push(("UTF8_STRING", text.text.as_bytes().to_vec()));
-            }
-            let index = if let Some(html) = &plan.html {
-                parts.push((HTML, html.text.as_bytes().to_vec()));
-                html.index
-            } else {
-                plan.text.as_ref().ok_or(ClipboardError::NoFormat)?.index
-            };
-            (index, parts)
-        }
+        Primary::Rich => x11_rich_parts(plan)?,
         Primary::Picture => {
             let picture = plan.picture.as_ref().ok_or(ClipboardError::NoFormat)?;
             (picture.index, vec![(PNG, encode_png(&picture.pixels)?)])

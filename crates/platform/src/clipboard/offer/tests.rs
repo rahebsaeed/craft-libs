@@ -804,3 +804,42 @@ fn encoded_and_rtf_reads_list_the_offer_once() {
     assert_eq!(listed, 1);
     assert_eq!(read_targets, vec!["Image/PNG"]);
 }
+
+// An X11 copy serves its plain text under every name a reader asks it by: a compositor's
+// bridge maps a Wayland `text/plain` read to `STRING` when the owner offers it, and otherwise
+// requests the literal `text/plain` atom — the offer stored neither, so a browser pasted an
+// empty box while `UTF8_STRING` and `text/html` still read.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn an_x11_offer_serves_plain_text_under_every_plain_target() {
+    use super::Plan;
+    use super::unix::x11_rich_parts;
+    use crate::clipboard::types::{Flavor, HTML};
+
+    let plain_names = ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "STRING", "TEXT"];
+    let served = |offered: &[(&str, Vec<u8>)], name: &str| offered.iter().find(|&&(target, _)| target == name).map(|(_, data)| data.clone());
+
+    // HTML with its text beside it: the markup under `text/html`, the text under every name.
+    let flavors = [Flavor::new(HTML, b"<b>hi</b>".to_vec()), Flavor::text("hi there")];
+    let (_, offered) = x11_rich_parts(&Plan::new(&flavors, None)).expect("parts");
+    assert_eq!(served(&offered, "text/html").as_deref(), Some(&b"<b>hi</b>"[..]));
+    for name in plain_names {
+        assert_eq!(served(&offered, name).as_deref(), Some(&b"hi there"[..]), "{name}");
+    }
+
+    // Text alone.
+    let flavors = [Flavor::text("only text")];
+    let (_, offered) = x11_rich_parts(&Plan::new(&flavors, None)).expect("parts");
+    for name in plain_names {
+        assert_eq!(served(&offered, name).as_deref(), Some(&b"only text"[..]), "{name}");
+    }
+    assert_eq!(served(&offered, "text/html"), None);
+
+    // HTML with no text beside it: no plain text is fabricated from the markup.
+    let flavors = [Flavor::new(HTML, b"<b>x</b>".to_vec())];
+    let (_, offered) = x11_rich_parts(&Plan::new(&flavors, None)).expect("parts");
+    assert_eq!(served(&offered, "text/html").as_deref(), Some(&b"<b>x</b>"[..]));
+    for name in plain_names {
+        assert_eq!(served(&offered, name), None, "{name}");
+    }
+}

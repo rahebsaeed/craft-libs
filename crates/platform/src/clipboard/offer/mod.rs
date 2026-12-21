@@ -4,7 +4,7 @@
 //! Extra formats go beside it where the platform supports a second writer: on
 //! Windows and macOS RTF, MathML, SVG, PDF (macOS only: Windows has no standard PDF format) and
 //! (beside a bitmap) PNG and HTML, after arboard's write; on Wayland everything in one offer. On
-//! X11 a native offer serves text and HTML, the bitmap as PNG, or a prepared file list. Reading another program's RTF, SVG and PDF works on all four
+//! X11 a native offer serves text under every plain-text target and HTML, the bitmap as PNG, or a prepared file list. Reading another program's RTF, SVG and PDF works on all four
 //! (PDF except on Windows), and the PNG a write added beside its bitmap reads back on Windows,
 //! macOS and Wayland.
 
