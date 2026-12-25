@@ -123,6 +123,10 @@ pub const MAIL_MERGE_RELS: &str = "wordcraft:settings.mailMerge.rels";
 /// `w:eastAsiaTheme` and `w:cstheme` slots a save keeps still name a font in Word. Not a package
 /// part: WordCraft's own bookkeeping.
 pub const THEME_FONTS: &str = "wordcraft:theme.fonts";
+/// Unmodelled children of `docProps/core.xml` (for example `dc:language` or `cp:version`),
+/// kept as their XML bytes so a save writes them back unchanged. Not a package part:
+/// WordCraft's own bookkeeping.
+pub const CORE_EXTRA: &str = "wordcraft:core.extra";
 /// Extended properties (`docProps/app.xml`) the model doesn't hold but a save keeps
 /// ([`APP_KEPT_PROPS`]): `name\tvalue` lines. Not a package part: WordCraft's own bookkeeping.
 pub const APP_KEPT: &str = "wordcraft:app.kept";

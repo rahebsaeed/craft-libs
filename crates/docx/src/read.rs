@@ -44,7 +44,7 @@ mod parts;
 mod styles;
 mod toc;
 
-pub(crate) use meta::PROTECTION_HASH_ATTRS;
+pub(crate) use meta::{MAX_CORE_EXTRA, PROTECTION_HASH_ATTRS};
 pub(crate) use styles::LOWER_NAMES;
 use toc::{is_toc, toc_control_to_toc, toc_field_to_heading, unstyle_toc_links};
 

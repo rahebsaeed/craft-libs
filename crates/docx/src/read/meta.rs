@@ -332,6 +332,7 @@ impl Reader<'_> {
 
     pub(super) fn read_core(&mut self, path: &str) {
         let Ok(Some(root)) = self.xml(path) else { return };
+        let mut extra = String::new();
         let c = &mut self.doc.core;
         for k in root.els() {
             let t = k.text().trim().to_string();
@@ -346,11 +347,24 @@ impl Reader<'_> {
                 "dcterms:created" => c.created = t,
                 "dcterms:modified" => c.modified = t,
                 "cp:category" => c.category = t,
-                _ => {}
+                "cp:contentStatus" => c.content_status = t,
+                "cp:lastPrinted" => c.last_printed = t,
+                _ => {
+                    let xml = k.to_xml();
+                    if extra.len().saturating_add(xml.len()) <= MAX_CORE_EXTRA {
+                        extra.push_str(&xml);
+                    }
+                }
             }
+        }
+        if !extra.is_empty() {
+            self.doc.passthrough.insert(crate::package::CORE_EXTRA.into(), Arc::new(extra.into_bytes()));
         }
     }
 }
+
+/// Largest unmodelled `docProps/core.xml` markup kept verbatim.
+pub(crate) const MAX_CORE_EXTRA: usize = 256 * 1024;
 
 /// The password hash attributes of `w:documentProtection` that are kept (ECMA-376 §17.15.1.29:
 /// the current `algorithmName`/`hashValue`/`saltValue`/`spinCount`, and the older transitional

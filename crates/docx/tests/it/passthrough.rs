@@ -1123,3 +1123,44 @@ fn comment_ids_keep_sparse_threads_reservations_and_missing_parts() {
     let (first, _) = comment("Comment 3 β");
     assert_eq!(comment(&format!("Comment {} β", u32::MAX)).1.parent, Some(*first));
 }
+
+#[test]
+fn core_properties_status_last_printed_and_unmodelled_fields_survive_a_save() {
+    let core = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Plan</dc:title><dc:creator>Ada</dc:creator><cp:contentStatus>Draft</cp:contentStatus><cp:lastPrinted>2026-03-04T05:06:07Z</cp:lastPrinted><cp:lastModifiedBy>Grace</cp:lastModifiedBy><cp:revision>7</cp:revision><dcterms:created xsi:type="dcterms:W3CDTF">2026-01-01T00:00:00Z</dcterms:created><dc:language>en-GB</dc:language><cp:version>2</cp:version></cp:coreProperties>"#;
+    let b = package(
+        "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
+        &[],
+        &[("rIdCore", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml")],
+        &[("docProps/core.xml", core)],
+    );
+    let mut d = craft_docx::read(&b).unwrap();
+    assert_eq!(d.core.title, "Plan");
+    assert_eq!(d.core.content_status, "Draft");
+    assert_eq!(d.core.last_printed, "2026-03-04T05:06:07Z");
+    // A body-only edit leaves the metadata values alone, including the fields the model doesn't hold.
+    let out = save(&d);
+    let xml = text(&out, "docProps/core.xml");
+    for kept in [
+        "<dc:title>Plan</dc:title>",
+        "<dc:creator>Ada</dc:creator>",
+        "<cp:contentStatus>Draft</cp:contentStatus>",
+        "<cp:lastPrinted>2026-03-04T05:06:07Z</cp:lastPrinted>",
+        "<cp:lastModifiedBy>Grace</cp:lastModifiedBy>",
+        "<dc:language>en-GB</dc:language>",
+        "<cp:version>2</cp:version>",
+    ] {
+        assert!(xml.contains(kept), "{kept}: {xml}");
+    }
+    // Editing the modelled fields keeps the unmodelled ones and writes the new values.
+    d.core.content_status = "Final".into();
+    d.core.last_printed = "2026-03-05T00:00:00Z".into();
+    let back = craft_docx::read(&craft_docx::write(&d).unwrap()).unwrap();
+    assert_eq!(back.core.content_status, "Final");
+    assert_eq!(back.core.last_printed, "2026-03-05T00:00:00Z");
+    let out = save(&back);
+    let xml = text(&out, "docProps/core.xml");
+    assert!(xml.contains("<cp:contentStatus>Final</cp:contentStatus>"), "{xml}");
+    assert!(xml.contains("<cp:lastPrinted>2026-03-05T00:00:00Z</cp:lastPrinted>"), "{xml}");
+    assert!(xml.contains("<dc:language>en-GB</dc:language>"), "{xml}");
+    assert!(xml.contains("<cp:version>2</cp:version>"), "{xml}");
+}

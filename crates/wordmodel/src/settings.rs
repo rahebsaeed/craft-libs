@@ -68,6 +68,10 @@ pub struct CoreProps {
     pub created: String,
     pub modified: String,
     pub revision: u32,
+    /// `cp:contentStatus` (Word's Status property).
+    pub content_status: String,
+    /// `cp:lastPrinted`.
+    pub last_printed: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

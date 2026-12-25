@@ -421,6 +421,8 @@ pub(super) fn core_xml(doc: &Document) -> Vec<u8> {
         ("dc:description", &c.description),
         ("cp:lastModifiedBy", &last_modified_by),
         ("cp:category", &c.category),
+        ("cp:contentStatus", &c.content_status),
+        ("cp:lastPrinted", &c.last_printed),
     ] {
         if !v.is_empty() {
             w.leaf(tag, &[], v);
@@ -432,6 +434,18 @@ pub(super) fn core_xml(doc: &Document) -> Vec<u8> {
     for (tag, v) in [("dcterms:created", &c.created), ("dcterms:modified", &c.modified)] {
         if !v.is_empty() {
             w.leaf(tag, &[("xsi:type", "dcterms:W3CDTF")], v);
+        }
+    }
+    // Unmodelled core properties kept from the file, written back verbatim when well formed.
+    if let Some(extra) = doc.passthrough.get(crate::package::CORE_EXTRA)
+        && extra.len() <= crate::read::MAX_CORE_EXTRA
+    {
+        let text = String::from_utf8_lossy(extra);
+        let wrapped = format!(
+            r#"<x xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{text}</x>"#
+        );
+        if crate::xml::parse(wrapped.as_bytes()).is_ok() {
+            w.raw(&text);
         }
     }
     w.close("cp:coreProperties");
